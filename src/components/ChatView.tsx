@@ -1,3 +1,5 @@
+import { useEffect, useRef } from "react";
+
 import { DateRangePicker } from "./DateRangePicker";
 import type { ChatMessage, ChatSummary } from "../types";
 
@@ -37,6 +39,59 @@ export function ChatView({
   onAnalyzeRange,
   onAnalyzeLast300,
 }: ChatViewProps): JSX.Element {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const shouldInitialScrollToBottomRef = useRef(false);
+  const loadingOlderFromScrollRef = useRef(false);
+  const prependSnapshotRef = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
+
+  useEffect(() => {
+    shouldInitialScrollToBottomRef.current = true;
+    loadingOlderFromScrollRef.current = false;
+    prependSnapshotRef.current = null;
+  }, [chat?.id]);
+
+  useEffect(() => {
+    const container = scrollRef.current;
+    if (!container) {
+      return;
+    }
+
+    if (loadingOlderFromScrollRef.current && !loadingMessages) {
+      const snapshot = prependSnapshotRef.current;
+      if (snapshot) {
+        const delta = container.scrollHeight - snapshot.scrollHeight;
+        container.scrollTop = snapshot.scrollTop + Math.max(delta, 0);
+      }
+      prependSnapshotRef.current = null;
+      loadingOlderFromScrollRef.current = false;
+      return;
+    }
+
+    if (shouldInitialScrollToBottomRef.current && !loadingMessages && messages.length > 0) {
+      container.scrollTop = container.scrollHeight;
+      shouldInitialScrollToBottomRef.current = false;
+    }
+  }, [messages.length, loadingMessages]);
+
+  const handleMessagesScroll = (): void => {
+    const container = scrollRef.current;
+    if (!container) {
+      return;
+    }
+    if (!hasMore || loadingMessages || loadingOlderFromScrollRef.current) {
+      return;
+    }
+
+    if (container.scrollTop <= 80) {
+      loadingOlderFromScrollRef.current = true;
+      prependSnapshotRef.current = {
+        scrollHeight: container.scrollHeight,
+        scrollTop: container.scrollTop,
+      };
+      onLoadOlder();
+    }
+  };
+
   if (!chat) {
     return (
       <section className="panel chat-view-panel empty">
@@ -76,13 +131,8 @@ export function ChatView({
         </button>
       </div>
 
-      {hasMore ? (
-        <button type="button" className="secondary" onClick={onLoadOlder} disabled={actionBusy || loadingMessages}>
-          Load older messages
-        </button>
-      ) : null}
-
-      <div className="messages-scroll">
+      <div className="messages-scroll" ref={scrollRef} onScroll={handleMessagesScroll}>
+        {hasMore ? <p className="muted">Scroll up to load older messages.</p> : null}
         {loadingMessages ? <p className="muted">Loading messages...</p> : null}
         <ul className="messages-list">
           {messages.map((message, index) => (

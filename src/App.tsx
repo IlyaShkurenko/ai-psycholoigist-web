@@ -83,6 +83,12 @@ function dedupeMessages(messages: ChatMessage[]): ChatMessage[] {
   return deduped;
 }
 
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
 export default function App(): JSX.Element {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [authState, setAuthState] = useState<AuthState>("wait_phone_number");
@@ -199,17 +205,37 @@ export default function App(): JSX.Element {
       return;
     }
 
+    let cancelled = false;
     setIsChatsLoading(true);
     void (async () => {
       try {
-        const nextChats = await listChats(sessionId);
-        setChats(sortChatsByRecent(nextChats));
+        let attempts = 0;
+        let nextChats: ChatSummary[] = [];
+        while (!cancelled && attempts < 3) {
+          attempts += 1;
+          nextChats = await listChats(sessionId);
+          if (nextChats.length > 0 || attempts >= 3) {
+            break;
+          }
+          await wait(500);
+        }
+        if (!cancelled) {
+          setChats(sortChatsByRecent(nextChats));
+        }
       } catch (error) {
-        setStatusMessage(error instanceof Error ? error.message : "Failed to load chats");
+        if (!cancelled) {
+          setStatusMessage(error instanceof Error ? error.message : "Failed to load chats");
+        }
       } finally {
-        setIsChatsLoading(false);
+        if (!cancelled) {
+          setIsChatsLoading(false);
+        }
       }
     })();
+
+    return () => {
+      cancelled = true;
+    };
   }, [sessionId, authState]);
 
   const connectTelegram = async (): Promise<void> => {
@@ -367,54 +393,55 @@ export default function App(): JSX.Element {
     setRange({});
     setMessages([]);
     setOldestMessageId(undefined);
-    setHasMoreMessages(true);
+    setHasMoreMessages(false);
     setIsMessagesLoading(true);
     try {
       const pageSize = 100;
-      let cursor: number | undefined;
-      let reachedEnd = false;
-      let iteration = 0;
-      let collected: ChatMessage[] = [];
-      let previousOldestId: number | undefined;
-
-      while (iteration < 160) {
-        if (activeChatLoadRef.current !== loadToken) {
-          return;
-        }
-        iteration += 1;
-        const batch = await getMessages(sessionId, chatId, pageSize, cursor);
-        if (batch.length === 0) {
-          reachedEnd = true;
-          break;
-        }
-
-        collected = dedupeMessages([...batch, ...collected]).sort((a, b) => a.timestamp - b.timestamp);
-
-        const nextOldestId = collected[0]?.id;
-        if (!nextOldestId) {
-          reachedEnd = true;
-          break;
-        }
-
-        if (previousOldestId !== undefined && nextOldestId === previousOldestId) {
-          reachedEnd = true;
-          break;
-        }
-
-        previousOldestId = nextOldestId;
-        cursor = nextOldestId;
-
-        if (iteration === 1 || iteration % 5 === 0) {
-          setMessages(collected);
-        }
-      }
+      const targetInitialMessages = 120;
+      const maxWarmupAttempts = 6;
+      const maxNoProgressAttempts = 2;
+      let noProgressAttempts = 0;
+      let warmupAttempts = 0;
+      const batch = await getMessages(sessionId, chatId, pageSize);
 
       if (activeChatLoadRef.current !== loadToken) {
         return;
       }
+
+      let collected = dedupeMessages(batch).sort((a, b) => a.timestamp - b.timestamp);
+      let oldestId = collected[0]?.id;
+
+      while (oldestId && collected.length < targetInitialMessages && warmupAttempts < maxWarmupAttempts) {
+        warmupAttempts += 1;
+        const olderBatch = await getMessages(sessionId, chatId, pageSize, oldestId);
+
+        if (activeChatLoadRef.current !== loadToken) {
+          return;
+        }
+
+        const nextCollected = dedupeMessages([...olderBatch, ...collected]).sort((a, b) => a.timestamp - b.timestamp);
+        const nextOldestId = nextCollected[0]?.id;
+        const hasProgress = nextCollected.length > collected.length || nextOldestId !== oldestId;
+
+        if (!hasProgress) {
+          noProgressAttempts += 1;
+          if (noProgressAttempts >= maxNoProgressAttempts) {
+            break;
+          }
+          await wait(250);
+          continue;
+        }
+
+        noProgressAttempts = 0;
+        collected = nextCollected;
+        oldestId = nextOldestId;
+      }
+
       setMessages(collected);
-      setOldestMessageId(collected[0]?.id);
-      setHasMoreMessages(!reachedEnd && Boolean(collected[0]?.id));
+      setOldestMessageId(oldestId);
+
+      const likelyExhausted = !oldestId || noProgressAttempts >= maxNoProgressAttempts;
+      setHasMoreMessages(Boolean(oldestId) && !likelyExhausted);
     } catch (error) {
       setStatusMessage(error instanceof Error ? error.message : "Failed to load messages");
     } finally {
@@ -431,22 +458,44 @@ export default function App(): JSX.Element {
 
     setIsMessagesLoading(true);
     try {
-      const batch = await getMessages(sessionId, selectedChatId, 100, oldestMessageId);
-      if (batch.length === 0) {
-        setHasMoreMessages(false);
-        return;
+      const pageSize = 100;
+      const maxNoProgressAttempts = 2;
+      let noProgressAttempts = 0;
+      let previousOldestMessageId = oldestMessageId;
+      let merged = messages;
+      let nextOldestId = previousOldestMessageId;
+
+      while (noProgressAttempts < maxNoProgressAttempts) {
+        const batch = await getMessages(sessionId, selectedChatId, pageSize, previousOldestMessageId);
+        if (batch.length === 0) {
+          noProgressAttempts += 1;
+          await wait(220);
+          continue;
+        }
+
+        const next = dedupeMessages([...batch, ...merged]).sort((a, b) => a.timestamp - b.timestamp);
+        const candidateOldest = next[0]?.id;
+        const hasProgress = next.length > merged.length || candidateOldest !== previousOldestMessageId;
+
+        if (!hasProgress) {
+          noProgressAttempts += 1;
+          await wait(220);
+          continue;
+        }
+
+        merged = next;
+        nextOldestId = candidateOldest ?? previousOldestMessageId;
+        break;
       }
 
-      const next = dedupeMessages([...batch, ...messages]).sort((a, b) => a.timestamp - b.timestamp);
-      const nextOldestId = next[0]?.id;
+      setMessages(merged);
 
-      if (!nextOldestId || nextOldestId === oldestMessageId) {
+      if (!nextOldestId || nextOldestId === previousOldestMessageId || noProgressAttempts >= maxNoProgressAttempts) {
         setHasMoreMessages(false);
       } else {
         setOldestMessageId(nextOldestId);
+        setHasMoreMessages(true);
       }
-
-      setMessages(next);
     } catch (error) {
       setStatusMessage(error instanceof Error ? error.message : "Failed to load older messages");
     } finally {
