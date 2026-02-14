@@ -8,6 +8,7 @@ interface ChatListProps {
   onSelectChat: (chatId: number) => void;
   onAnalyzeLast300: (chatId: number) => void;
   disabled?: boolean;
+  loading?: boolean;
 }
 
 export function ChatList({
@@ -16,6 +17,7 @@ export function ChatList({
   onSelectChat,
   onAnalyzeLast300,
   disabled,
+  loading,
 }: ChatListProps): JSX.Element {
   const [search, setSearch] = useState("");
 
@@ -62,6 +64,9 @@ export function ChatList({
           </li>
         ))}
       </ul>
+
+      {loading && filtered.length === 0 ? <p className="muted">Loading chats...</p> : null}
+      {!loading && filtered.length === 0 ? <p className="muted">No private chats found.</p> : null}
     </section>
   );
 }

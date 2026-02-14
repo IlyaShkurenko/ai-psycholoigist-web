@@ -7,6 +7,7 @@ import {
   disconnectSession,
   getMessages,
   listChats,
+  resumeSession,
   startQrAuthentication,
   submitCode,
   submitPassword,
@@ -43,6 +44,45 @@ interface PendingAnalysis {
   chatId: number;
 }
 
+const SESSION_STORAGE_KEY = "telegram_analyzer_session_id";
+
+interface DateRangeValue {
+  from?: Date;
+  to?: Date;
+}
+
+function sortChatsByRecent(chats: ChatSummary[]): ChatSummary[] {
+  return [...chats]
+    .filter((chat) => chat.isPrivate !== false)
+    .sort((a, b) => (b.lastMessageTs ?? 0) - (a.lastMessageTs ?? 0));
+}
+
+function toStartOfDayTimestamp(date: Date): number {
+  const value = new Date(date);
+  value.setHours(0, 0, 0, 0);
+  return value.getTime();
+}
+
+function toEndOfDayTimestamp(date: Date): number {
+  const value = new Date(date);
+  value.setHours(23, 59, 59, 999);
+  return value.getTime();
+}
+
+function dedupeMessages(messages: ChatMessage[]): ChatMessage[] {
+  const seen = new Set<string>();
+  const deduped: ChatMessage[] = [];
+  for (const message of messages) {
+    const key = `${message.id}:${message.timestamp}:${message.senderLabel}:${message.text}`;
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    deduped.push(message);
+  }
+  return deduped;
+}
+
 export default function App(): JSX.Element {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [authState, setAuthState] = useState<AuthState>("wait_phone_number");
@@ -56,19 +96,22 @@ export default function App(): JSX.Element {
   const [hasMoreMessages, setHasMoreMessages] = useState(false);
   const [selectedMessageIds, setSelectedMessageIds] = useState<Set<number>>(new Set());
 
-  const [rangeStart, setRangeStart] = useState("");
-  const [rangeEnd, setRangeEnd] = useState("");
+  const [range, setRange] = useState<DateRangeValue>({});
 
   const [analysisMode, setAnalysisMode] = useState<AnalysisMode>("last300");
   const [analysisConfig, setAnalysisConfig] = useState<AnalysisConfig>(defaultConfig);
   const [analysisResult, setAnalysisResult] = useState<AnalysisResult | null>(null);
 
   const [isBusy, setIsBusy] = useState(false);
+  const [isChatsLoading, setIsChatsLoading] = useState(false);
+  const [isMessagesLoading, setIsMessagesLoading] = useState(false);
+  const [isRestoringSession, setIsRestoringSession] = useState(true);
 
   const [consentOpen, setConsentOpen] = useState(false);
   const [hasConsent, setHasConsent] = useState(false);
   const [allowStorageOption, setAllowStorageOption] = useState(false);
   const pendingAnalysisRef = useRef<PendingAnalysis | null>(null);
+  const activeChatLoadRef = useRef(0);
 
   const selectedChat = useMemo(
     () => chats.find((chat) => chat.id === selectedChatId) ?? null,
@@ -93,7 +136,8 @@ export default function App(): JSX.Element {
       if (event.type === "chats_updated") {
         const payload = event.payload as { chats?: ChatSummary[] };
         if (payload.chats) {
-          setChats(payload.chats);
+          setChats(sortChatsByRecent(payload.chats));
+          setIsChatsLoading(false);
         }
         return;
       }
@@ -127,16 +171,43 @@ export default function App(): JSX.Element {
   useSessionSocket(sessionId, handleTdlibEvent, handleSocketError);
 
   useEffect(() => {
-    if (!sessionId || authState !== "ready") {
+    const savedSessionId = localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!savedSessionId) {
+      setIsRestoringSession(false);
       return;
     }
 
     void (async () => {
       try {
+        const resumed = await resumeSession(savedSessionId);
+        setSessionId(resumed.sessionId);
+        setAuthState(resumed.authState);
+        setStatusMessage("Session restored");
+        if (resumed.authState === "ready") {
+          setIsChatsLoading(true);
+        }
+      } catch {
+        localStorage.removeItem(SESSION_STORAGE_KEY);
+      } finally {
+        setIsRestoringSession(false);
+      }
+    })();
+  }, []);
+
+  useEffect(() => {
+    if (!sessionId || authState !== "ready") {
+      return;
+    }
+
+    setIsChatsLoading(true);
+    void (async () => {
+      try {
         const nextChats = await listChats(sessionId);
-        setChats(nextChats);
+        setChats(sortChatsByRecent(nextChats));
       } catch (error) {
         setStatusMessage(error instanceof Error ? error.message : "Failed to load chats");
+      } finally {
+        setIsChatsLoading(false);
       }
     })();
   }, [sessionId, authState]);
@@ -148,11 +219,17 @@ export default function App(): JSX.Element {
       const created = await createSession();
       setSessionId(created.sessionId);
       setAuthState(created.authState);
+      localStorage.setItem(SESSION_STORAGE_KEY, created.sessionId);
       setQrLink(undefined);
       setChats([]);
       setMessages([]);
       setSelectedChatId(null);
+      setOldestMessageId(undefined);
+      setHasMoreMessages(false);
+      setRange({});
       setAnalysisResult(null);
+      setIsChatsLoading(false);
+      setIsMessagesLoading(false);
     } catch (error) {
       setStatusMessage(error instanceof Error ? error.message : "Failed to create session");
     } finally {
@@ -191,6 +268,8 @@ export default function App(): JSX.Element {
   };
 
   function resetLocalState(): void {
+    activeChatLoadRef.current += 1;
+    localStorage.removeItem(SESSION_STORAGE_KEY);
     setSessionId(null);
     setAuthState("wait_phone_number");
     setQrLink(undefined);
@@ -200,10 +279,13 @@ export default function App(): JSX.Element {
     setOldestMessageId(undefined);
     setHasMoreMessages(false);
     setSelectedMessageIds(new Set());
+    setRange({});
     setAnalysisResult(null);
     setStatusMessage("Session closed");
     setHasConsent(false);
     setAllowStorageOption(false);
+    setIsChatsLoading(false);
+    setIsMessagesLoading(false);
   }
 
   const handleSubmitPhone = async (phone: string): Promise<void> => {
@@ -278,19 +360,67 @@ export default function App(): JSX.Element {
     if (!sessionId) {
       return;
     }
+    const loadToken = activeChatLoadRef.current + 1;
+    activeChatLoadRef.current = loadToken;
     setSelectedChatId(chatId);
     setSelectedMessageIds(new Set());
-    setIsBusy(true);
+    setRange({});
+    setMessages([]);
+    setOldestMessageId(undefined);
+    setHasMoreMessages(true);
+    setIsMessagesLoading(true);
     try {
-      const batch = await getMessages(sessionId, chatId, 60);
-      const sorted = [...batch].sort((a, b) => a.timestamp - b.timestamp);
-      setMessages(sorted);
-      setOldestMessageId(sorted[0]?.id);
-      setHasMoreMessages(batch.length >= 60);
+      const pageSize = 100;
+      let cursor: number | undefined;
+      let reachedEnd = false;
+      let iteration = 0;
+      let collected: ChatMessage[] = [];
+      let previousOldestId: number | undefined;
+
+      while (iteration < 160) {
+        if (activeChatLoadRef.current !== loadToken) {
+          return;
+        }
+        iteration += 1;
+        const batch = await getMessages(sessionId, chatId, pageSize, cursor);
+        if (batch.length === 0) {
+          reachedEnd = true;
+          break;
+        }
+
+        collected = dedupeMessages([...batch, ...collected]).sort((a, b) => a.timestamp - b.timestamp);
+
+        const nextOldestId = collected[0]?.id;
+        if (!nextOldestId) {
+          reachedEnd = true;
+          break;
+        }
+
+        if (previousOldestId !== undefined && nextOldestId === previousOldestId) {
+          reachedEnd = true;
+          break;
+        }
+
+        previousOldestId = nextOldestId;
+        cursor = nextOldestId;
+
+        if (iteration === 1 || iteration % 5 === 0) {
+          setMessages(collected);
+        }
+      }
+
+      if (activeChatLoadRef.current !== loadToken) {
+        return;
+      }
+      setMessages(collected);
+      setOldestMessageId(collected[0]?.id);
+      setHasMoreMessages(!reachedEnd && Boolean(collected[0]?.id));
     } catch (error) {
       setStatusMessage(error instanceof Error ? error.message : "Failed to load messages");
     } finally {
-      setIsBusy(false);
+      if (activeChatLoadRef.current === loadToken) {
+        setIsMessagesLoading(false);
+      }
     }
   };
 
@@ -299,29 +429,28 @@ export default function App(): JSX.Element {
       return;
     }
 
-    setIsBusy(true);
+    setIsMessagesLoading(true);
     try {
-      const batch = await getMessages(sessionId, selectedChatId, 60, oldestMessageId);
+      const batch = await getMessages(sessionId, selectedChatId, 100, oldestMessageId);
       if (batch.length === 0) {
         setHasMoreMessages(false);
         return;
       }
 
-      const merged = [...batch, ...messages];
-      const deduped = new Map<number, ChatMessage>();
-      for (const message of merged) {
-        deduped.set(message.id, message);
-      }
-      const next = [...deduped.values()].sort((a, b) => a.timestamp - b.timestamp);
-      setMessages(next);
-      setOldestMessageId(next[0]?.id);
-      if (batch.length < 60) {
+      const next = dedupeMessages([...batch, ...messages]).sort((a, b) => a.timestamp - b.timestamp);
+      const nextOldestId = next[0]?.id;
+
+      if (!nextOldestId || nextOldestId === oldestMessageId) {
         setHasMoreMessages(false);
+      } else {
+        setOldestMessageId(nextOldestId);
       }
+
+      setMessages(next);
     } catch (error) {
       setStatusMessage(error instanceof Error ? error.message : "Failed to load older messages");
     } finally {
-      setIsBusy(false);
+      setIsMessagesLoading(false);
     }
   };
 
@@ -342,25 +471,27 @@ export default function App(): JSX.Element {
       return;
     }
 
+    const rangeSelection =
+      range.from && range.to
+        ? {
+            startTs: toStartOfDayTimestamp(range.from),
+            endTs: toEndOfDayTimestamp(range.to),
+          }
+        : undefined;
+
     const selection =
       mode === "selected"
         ? { messageIds: [...selectedMessageIds] }
         : mode === "range"
-          ? {
-              startTs: new Date(rangeStart).getTime(),
-              endTs: new Date(rangeEnd).getTime(),
-            }
+          ? rangeSelection
           : undefined;
 
-    if (mode === "selected" && (!selection?.messageIds || selection.messageIds.length === 0)) {
+    if (mode === "selected" && selectedMessageIds.size === 0) {
       setStatusMessage("Select at least one message.");
       return;
     }
 
-    if (
-      mode === "range" &&
-      (!selection?.startTs || !selection.endTs || Number.isNaN(selection.startTs) || Number.isNaN(selection.endTs))
-    ) {
+    if (!rangeSelection && mode === "range") {
       setStatusMessage("Set valid date range for range mode.");
       return;
     }
@@ -446,8 +577,8 @@ export default function App(): JSX.Element {
         <main className="home-panel panel">
           <h2>Analyze Telegram dialogs safely</h2>
           <p className="muted">We send only messages you select for analysis.</p>
-          <button type="button" onClick={connectTelegram} disabled={isBusy}>
-            {isBusy ? "Connecting..." : "Connect Telegram"}
+          <button type="button" onClick={connectTelegram} disabled={isBusy || isRestoringSession}>
+            {isRestoringSession ? "Restoring session..." : isBusy ? "Connecting..." : "Connect Telegram"}
           </button>
         </main>
       ) : (
@@ -460,6 +591,7 @@ export default function App(): JSX.Element {
             }}
             onAnalyzeLast300={(chatId) => attemptAnalysis("last300", chatId)}
             disabled={isBusy}
+            loading={isChatsLoading}
           />
 
           <ChatView
@@ -467,11 +599,10 @@ export default function App(): JSX.Element {
             messages={messages}
             selectedMessageIds={selectedMessageIds}
             hasMore={hasMoreMessages}
-            loading={isBusy}
-            rangeStart={rangeStart}
-            rangeEnd={rangeEnd}
-            onRangeStartChange={setRangeStart}
-            onRangeEndChange={setRangeEnd}
+            loadingMessages={isMessagesLoading}
+            actionBusy={isBusy}
+            range={range}
+            onRangeChange={setRange}
             onToggleMessageSelection={toggleMessageSelection}
             onLoadOlder={() => {
               void loadOlderMessages();

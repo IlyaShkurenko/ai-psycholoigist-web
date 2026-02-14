@@ -226,7 +226,7 @@ button.secondary:hover,
 
 .chat-view-panel {
   max-height: 74vh;
-  overflow: auto;
+  overflow: hidden;
   display: grid;
   gap: 0.65rem;
 }
@@ -241,7 +241,7 @@ button.secondary:hover,
 
 .range-controls {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1fr;
   gap: 0.6rem;
 }
 
@@ -272,6 +272,46 @@ textarea {
   margin: 0;
   display: grid;
   gap: 0.45rem;
+}
+
+.messages-scroll {
+  height: clamp(260px, 54vh, 620px);
+  overflow: auto;
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #f7fafc;
+}
+
+.range-picker {
+  position: relative;
+  width: 100%;
+}
+
+.range-picker-trigger {
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--border);
+}
+
+.range-picker-popover {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 0.35rem);
+  left: 0;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 16px 30px rgba(0, 0, 0, 0.12);
+  padding: 0.45rem;
+}
+
+.range-picker-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0.25rem 0.25rem 0.05rem;
 }
 
 .message-row {

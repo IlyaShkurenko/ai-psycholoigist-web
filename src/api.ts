@@ -8,9 +8,19 @@ import type {
 } from "./types";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:4001";
+const REQUEST_TIMEOUT_MS = Number(import.meta.env.VITE_REQUEST_TIMEOUT_MS ?? 15000);
 
 export async function createSession(): Promise<{ sessionId: string; authState: AuthState }> {
   return request("/api/sessions", { method: "POST" });
+}
+
+export async function resumeSession(
+  sessionId: string,
+): Promise<{ sessionId: string; authState: AuthState }> {
+  return request("/api/sessions/resume", {
+    method: "POST",
+    body: JSON.stringify({ sessionId }),
+  });
 }
 
 export async function disconnectSession(sessionId: string): Promise<void> {
@@ -120,13 +130,27 @@ export function openSessionSocket(sessionId: string): WebSocket {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...(init?.headers ?? {}),
-    },
-  });
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      ...init,
+      headers: {
+        "Content-Type": "application/json",
+        ...(init?.headers ?? {}),
+      },
+      signal: controller.signal,
+    });
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") {
+      throw new Error(`Request timed out after ${REQUEST_TIMEOUT_MS}ms`);
+    }
+    throw error;
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
 
   const payload = (await response.json().catch(() => null)) as { error?: string } | null;
   if (!response.ok) {

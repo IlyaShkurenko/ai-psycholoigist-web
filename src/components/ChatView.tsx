@@ -1,15 +1,20 @@
+import { DateRangePicker } from "./DateRangePicker";
 import type { ChatMessage, ChatSummary } from "../types";
+
+interface DateRangeValue {
+  from?: Date;
+  to?: Date;
+}
 
 interface ChatViewProps {
   chat: ChatSummary | null;
   messages: ChatMessage[];
   selectedMessageIds: Set<number>;
   hasMore: boolean;
-  loading: boolean;
-  rangeStart: string;
-  rangeEnd: string;
-  onRangeStartChange: (value: string) => void;
-  onRangeEndChange: (value: string) => void;
+  loadingMessages: boolean;
+  actionBusy: boolean;
+  range: DateRangeValue;
+  onRangeChange: (value: DateRangeValue) => void;
   onToggleMessageSelection: (messageId: number) => void;
   onLoadOlder: () => void;
   onAnalyzeSelected: () => void;
@@ -22,11 +27,10 @@ export function ChatView({
   messages,
   selectedMessageIds,
   hasMore,
-  loading,
-  rangeStart,
-  rangeEnd,
-  onRangeStartChange,
-  onRangeEndChange,
+  loadingMessages,
+  actionBusy,
+  range,
+  onRangeChange,
   onToggleMessageSelection,
   onLoadOlder,
   onAnalyzeSelected,
@@ -41,6 +45,8 @@ export function ChatView({
     );
   }
 
+  const hasRange = Boolean(range.from && range.to);
+
   return (
     <section className="panel chat-view-panel">
       <div className="panel-header">
@@ -49,57 +55,61 @@ export function ChatView({
 
       <div className="range-controls">
         <label>
-          Start
-          <input
-            type="datetime-local"
-            value={rangeStart}
-            onChange={(event) => onRangeStartChange(event.target.value)}
-          />
-        </label>
-        <label>
-          End
-          <input type="datetime-local" value={rangeEnd} onChange={(event) => onRangeEndChange(event.target.value)} />
+          Date range
+          <DateRangePicker value={range} onChange={onRangeChange} />
         </label>
       </div>
 
       <div className="analysis-actions">
-        <button type="button" onClick={onAnalyzeLast300} disabled={loading}>
+        <button type="button" onClick={onAnalyzeLast300} disabled={actionBusy || loadingMessages}>
           Analyze last 300
         </button>
-        <button type="button" onClick={onAnalyzeRange} disabled={loading || !rangeStart || !rangeEnd}>
+        <button type="button" onClick={onAnalyzeRange} disabled={actionBusy || loadingMessages || !hasRange}>
           Analyze range
         </button>
-        <button type="button" onClick={onAnalyzeSelected} disabled={loading || selectedMessageIds.size === 0}>
+        <button
+          type="button"
+          onClick={onAnalyzeSelected}
+          disabled={actionBusy || loadingMessages || selectedMessageIds.size === 0}
+        >
           Analyze selected ({selectedMessageIds.size})
         </button>
       </div>
 
       {hasMore ? (
-        <button type="button" className="secondary" onClick={onLoadOlder} disabled={loading}>
+        <button type="button" className="secondary" onClick={onLoadOlder} disabled={actionBusy || loadingMessages}>
           Load older messages
         </button>
       ) : null}
 
-      <ul className="messages-list">
-        {messages.map((message) => (
-          <li key={message.id} className={message.senderLabel === "Me" ? "message-row me" : "message-row other"}>
-            <label className="message-item">
-              <input
-                type="checkbox"
-                checked={selectedMessageIds.has(message.id)}
-                onChange={() => onToggleMessageSelection(message.id)}
-              />
-              <div className="message-content">
-                <div className="message-meta">
-                  <strong>{message.senderLabel}</strong>
-                  <span>{new Date(message.timestamp).toLocaleString()}</span>
+      <div className="messages-scroll">
+        {loadingMessages ? <p className="muted">Loading messages...</p> : null}
+        <ul className="messages-list">
+          {messages.map((message, index) => (
+            <li
+              key={`${message.id}-${message.timestamp}-${index}`}
+              className={message.senderLabel === "Me" ? "message-row me" : "message-row other"}
+            >
+              <label className="message-item">
+                <input
+                  type="checkbox"
+                  checked={selectedMessageIds.has(message.id)}
+                  onChange={() => onToggleMessageSelection(message.id)}
+                />
+                <div className="message-content">
+                  <div className="message-meta">
+                    <strong>{message.senderLabel}</strong>
+                    <span>{new Date(message.timestamp).toLocaleString()}</span>
+                  </div>
+                  <p>{message.text}</p>
                 </div>
-                <p>{message.text}</p>
-              </div>
-            </label>
-          </li>
-        ))}
-      </ul>
+              </label>
+            </li>
+          ))}
+        </ul>
+
+        {!loadingMessages && messages.length === 0 ? <p className="muted">No messages found for this chat.</p> : null}
+      </div>
     </section>
   );
 }
