@@ -1,12 +1,16 @@
 import { useState } from "react";
 
+import { t } from "../i18n";
+import type { Locale } from "../types";
+
 interface ConsentModalProps {
+  locale: Locale;
   open: boolean;
   onAccept: (allowStorage: boolean) => void;
   onCancel: () => void;
 }
 
-export function ConsentModal({ open, onAccept, onCancel }: ConsentModalProps): JSX.Element | null {
+export function ConsentModal({ locale, open, onAccept, onCancel }: ConsentModalProps): JSX.Element | null {
   const [allowStorage, setAllowStorage] = useState(false);
 
   if (!open) {
@@ -16,8 +20,8 @@ export function ConsentModal({ open, onAccept, onCancel }: ConsentModalProps): J
   return (
     <div className="modal-backdrop">
       <div className="modal-card">
-        <h2>Consent</h2>
-        <p>We will send only selected messages to an AI provider for analysis.</p>
+        <h2>{t(locale, "consent.title")}</h2>
+        <p>{t(locale, "consent.body")}</p>
 
         <label className="checkbox-line">
           <input
@@ -25,17 +29,17 @@ export function ConsentModal({ open, onAccept, onCancel }: ConsentModalProps): J
             checked={allowStorage}
             onChange={(event) => setAllowStorage(event.target.checked)}
           />
-          Allow storing selected messages (without contacts) for personalization.
+          {t(locale, "consent.allowStorage")}
         </label>
 
-        <p className="muted">MVP default: disabled/no persistent message storage.</p>
+        <p className="muted">{t(locale, "consent.mvp")}</p>
 
         <div className="modal-actions">
           <button type="button" className="secondary" onClick={onCancel}>
-            Cancel
+            {t(locale, "consent.cancel")}
           </button>
           <button type="button" onClick={() => onAccept(allowStorage)}>
-            Continue
+            {t(locale, "consent.continue")}
           </button>
         </div>
       </div>

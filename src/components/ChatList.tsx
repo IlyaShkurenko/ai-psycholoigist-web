@@ -1,8 +1,11 @@
 import { useMemo, useState } from "react";
 
+import { t } from "../i18n";
+import type { Locale } from "../types";
 import type { ChatSummary } from "../types";
 
 interface ChatListProps {
+  locale: Locale;
   chats: ChatSummary[];
   selectedChatId: number | null;
   onSelectChat: (chatId: number) => void;
@@ -12,6 +15,7 @@ interface ChatListProps {
 }
 
 export function ChatList({
+  locale,
   chats,
   selectedChatId,
   onSelectChat,
@@ -32,12 +36,12 @@ export function ChatList({
   return (
     <section className="panel chat-list-panel">
       <div className="panel-header">
-        <h3>Chats</h3>
+        <h3>{t(locale, "chatList.title")}</h3>
       </div>
 
       <input
         className="search-input"
-        placeholder="Search chats"
+        placeholder={t(locale, "chatList.search")}
         value={search}
         onChange={(event) => setSearch(event.target.value)}
       />
@@ -47,7 +51,7 @@ export function ChatList({
           <li key={chat.id} className={chat.id === selectedChatId ? "chat-item selected" : "chat-item"}>
             <button type="button" className="chat-main-button" onClick={() => onSelectChat(chat.id)}>
               <span className="chat-title">{chat.title}</span>
-              <span className="chat-snippet">{chat.lastMessageSnippet ?? "No messages"}</span>
+              <span className="chat-snippet">{chat.lastMessageSnippet ?? t(locale, "chatList.noMessages")}</span>
             </button>
 
             <div className="chat-actions">
@@ -58,15 +62,15 @@ export function ChatList({
                 onClick={() => onAnalyzeLast300(chat.id)}
                 disabled={disabled}
               >
-                Analyze last 300
+                {t(locale, "chatList.analyzeLast300")}
               </button>
             </div>
           </li>
         ))}
       </ul>
 
-      {loading && filtered.length === 0 ? <p className="muted">Loading chats...</p> : null}
-      {!loading && filtered.length === 0 ? <p className="muted">No private chats found.</p> : null}
+      {loading && filtered.length === 0 ? <p className="muted">{t(locale, "chatList.loading")}</p> : null}
+      {!loading && filtered.length === 0 ? <p className="muted">{t(locale, "chatList.empty")}</p> : null}
     </section>
   );
 }

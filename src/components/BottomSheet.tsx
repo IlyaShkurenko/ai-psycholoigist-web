@@ -1,8 +1,21 @@
 import { useMemo, useState } from "react";
 
-import type { AnalysisConfig, AnalysisMode } from "../types";
+import {
+  behaviorPatternIds,
+  behaviorPatternLabel,
+  focusIds,
+  focusLabel,
+  goalPresetIds,
+  goalPresetText,
+  helpMeLabel,
+  helpMeOptionIds,
+  modeLabel,
+  t,
+} from "../i18n";
+import type { AnalysisConfig, AnalysisMode, Locale } from "../types";
 
 interface BottomSheetProps {
+  locale: Locale;
   config: AnalysisConfig;
   mode: AnalysisMode;
   loading: boolean;
@@ -11,18 +24,8 @@ interface BottomSheetProps {
   onSend: () => void;
 }
 
-const defaultBehaviorPatterns = [
-  "Push-pull dynamic",
-  "Boundary testing",
-  "Passive aggression",
-  "Defensiveness",
-  "Consistent support",
-];
-
-const defaultFocus = ["Manipulations", "Aggression", "Abuse", "Ignore"];
-const helpMeOptions = ["Warn me when I spam", "Suggest pause", "Suggest more confident tone"];
-
 export function BottomSheet({
+  locale,
   config,
   mode,
   loading,
@@ -31,10 +34,11 @@ export function BottomSheet({
   onSend,
 }: BottomSheetProps): JSX.Element {
   const [expanded, setExpanded] = useState(false);
+  const [hidden, setHidden] = useState(false);
   const [customFocusInput, setCustomFocusInput] = useState("");
 
   const mergedFocus = useMemo(() => {
-    const set = new Set([...defaultFocus, ...config.focus]);
+    const set = new Set([...focusIds, ...config.focus]);
     return [...set];
   }, [config.focus]);
 
@@ -70,16 +74,36 @@ export function BottomSheet({
     });
   }
 
+  if (hidden) {
+    return (
+      <button
+        type="button"
+        className="sheet-reopen-button"
+        onClick={() => {
+          setHidden(false);
+          setExpanded(true);
+        }}
+      >
+        {t(locale, "sheet.reopen")}
+      </button>
+    );
+  }
+
   return (
     <section className={expanded ? "bottom-sheet expanded" : "bottom-sheet"}>
-      <button type="button" className="sheet-toggle" onClick={() => setExpanded((prev) => !prev)}>
-        {expanded ? "Hide analysis options" : "Show analysis options"}
-      </button>
+      <div className="sheet-header">
+        <button type="button" className="sheet-toggle" onClick={() => setExpanded((prev) => !prev)}>
+          {expanded ? t(locale, "sheet.hide") : t(locale, "sheet.show")}
+        </button>
+        <button type="button" className="sheet-close-button" onClick={() => setHidden(true)}>
+          {t(locale, "sheet.close")}
+        </button>
+      </div>
 
       <div className="sheet-content">
         <div className="sheet-row">
           <label>
-            Theme
+            {t(locale, "sheet.theme")}
             <select
               value={config.theme ?? ""}
               onChange={(event) =>
@@ -89,27 +113,27 @@ export function BottomSheet({
                 })
               }
             >
-              <option value="">None</option>
-              <option value="Love">Love</option>
-              <option value="Work">Work</option>
-              <option value="Friendship">Friendship</option>
+              <option value="">{t(locale, "sheet.theme.none")}</option>
+              <option value="Love">{t(locale, "sheet.theme.love")}</option>
+              <option value="Work">{t(locale, "sheet.theme.work")}</option>
+              <option value="Friendship">{t(locale, "sheet.theme.friendship")}</option>
             </select>
           </label>
 
           <label>
-            Input mode
+            {t(locale, "sheet.inputMode")}
             <select value={mode} onChange={(event) => onChangeMode(event.target.value as AnalysisMode)}>
-              <option value="last300">Last 300</option>
-              <option value="range">Date range</option>
-              <option value="selected">Selected messages</option>
+              <option value="last300">{modeLabel(locale, "last300")}</option>
+              <option value="range">{modeLabel(locale, "range")}</option>
+              <option value="selected">{modeLabel(locale, "selected")}</option>
             </select>
           </label>
         </div>
 
         <div className="sheet-section">
-          <p>Behavior patterns</p>
+          <p>{t(locale, "sheet.behaviorPatterns")}</p>
           <div className="chips-wrap">
-            {defaultBehaviorPatterns.map((pattern) => (
+            {behaviorPatternIds.map((pattern) => (
               <button
                 key={pattern}
                 type="button"
@@ -121,14 +145,14 @@ export function BottomSheet({
                   })
                 }
               >
-                {pattern}
+                {behaviorPatternLabel(locale, pattern)}
               </button>
             ))}
           </div>
         </div>
 
         <div className="sheet-section">
-          <p>Focus</p>
+          <p>{t(locale, "sheet.focus")}</p>
           <div className="chips-wrap">
             {mergedFocus.map((item) => (
               <button
@@ -142,7 +166,7 @@ export function BottomSheet({
                   })
                 }
               >
-                {item}
+                {focusLabel(locale, item)}
               </button>
             ))}
           </div>
@@ -150,22 +174,22 @@ export function BottomSheet({
           <div className="inline-input-row">
             <input
               type="text"
-              placeholder="Add custom focus"
+              placeholder={t(locale, "sheet.addCustomFocus")}
               value={customFocusInput}
               onChange={(event) => setCustomFocusInput(event.target.value)}
             />
             <button type="button" onClick={addCustomFocus}>
-              Add
+              {t(locale, "sheet.add")}
             </button>
           </div>
         </div>
 
         <div className="sheet-row">
           <label>
-            Goal preset
+            {t(locale, "sheet.goalPreset")}
             <select
               value={
-                ["De-escalate conflict", "Detect manipulation", "Improve reply clarity"].includes(config.goal)
+                goalPresetIds.map((item) => goalPresetText(locale, item)).includes(config.goal)
                   ? config.goal
                   : ""
               }
@@ -176,15 +200,20 @@ export function BottomSheet({
                 })
               }
             >
-              <option value="">Custom goal</option>
-              <option value="De-escalate conflict">De-escalate conflict</option>
-              <option value="Detect manipulation">Detect manipulation</option>
-              <option value="Improve reply clarity">Improve reply clarity</option>
+              <option value="">{t(locale, "sheet.goalPreset.custom")}</option>
+              {goalPresetIds.map((presetId) => {
+                const presetText = goalPresetText(locale, presetId);
+                return (
+                  <option key={presetId} value={presetText}>
+                    {presetText}
+                  </option>
+                );
+              })}
             </select>
           </label>
 
           <label>
-            Goal text
+            {t(locale, "sheet.goalText")}
             <input
               type="text"
               value={config.goal}
@@ -194,15 +223,15 @@ export function BottomSheet({
                   goal: event.target.value,
                 })
               }
-              placeholder="What do you want from this analysis?"
+              placeholder={t(locale, "sheet.goalPlaceholder")}
             />
           </label>
         </div>
 
         <div className="sheet-section">
-          <p>Help me</p>
+          <p>{t(locale, "sheet.helpMe")}</p>
           <div className="chips-wrap">
-            {helpMeOptions.map((option) => (
+            {helpMeOptionIds.map((option) => (
               <button
                 key={option}
                 type="button"
@@ -214,7 +243,7 @@ export function BottomSheet({
                   })
                 }
               >
-                {option}
+                {helpMeLabel(locale, option)}
               </button>
             ))}
           </div>
@@ -226,17 +255,17 @@ export function BottomSheet({
                 helpMeText: event.target.value,
               })
             }
-            placeholder="Optional coaching note"
+            placeholder={t(locale, "sheet.helpMeNote")}
             rows={2}
           />
         </div>
 
         <div className="sheet-actions">
           <button type="button" className="secondary" onClick={clearAllExceptGoal}>
-            Clear all except Goal
+            {t(locale, "sheet.clearExceptGoal")}
           </button>
           <button type="button" onClick={onSend} disabled={loading}>
-            {loading ? "Analyzing..." : "Send for analysis"}
+            {loading ? t(locale, "sheet.sending") : t(locale, "sheet.send")}
           </button>
         </div>
       </div>

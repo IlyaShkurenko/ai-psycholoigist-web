@@ -3,10 +3,12 @@ import { useEffect } from "react";
 import { openSessionSocket } from "../api";
 import type { TdlibEvent } from "../types";
 
+export type SessionSocketErrorCode = "parse_error" | "connection_error";
+
 export function useSessionSocket(
   sessionId: string | null,
   onEvent: (event: TdlibEvent) => void,
-  onError: (message: string) => void,
+  onError: (code: SessionSocketErrorCode) => void,
 ): void {
   useEffect(() => {
     if (!sessionId) {
@@ -20,12 +22,12 @@ export function useSessionSocket(
         const parsed = JSON.parse(message.data) as TdlibEvent;
         onEvent(parsed);
       } catch {
-        onError("Failed to parse realtime event");
+        onError("parse_error");
       }
     };
 
     socket.onerror = () => {
-      onError("Realtime connection error");
+      onError("connection_error");
     };
 
     return () => {

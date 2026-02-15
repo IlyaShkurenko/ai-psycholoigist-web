@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { enUS, ru } from "date-fns/locale";
 import { DayPicker, type DateRange } from "react-day-picker";
+
+import { localeCode, t } from "../i18n";
+import type { Locale } from "../types";
 
 interface DateRangeValue {
   from?: Date;
@@ -7,19 +11,20 @@ interface DateRangeValue {
 }
 
 interface DateRangePickerProps {
+  locale: Locale;
   value: DateRangeValue;
   onChange: (value: DateRangeValue) => void;
 }
 
-function formatDate(date: Date): string {
-  return new Intl.DateTimeFormat(undefined, {
+function formatDate(date: Date, locale: Locale): string {
+  return new Intl.DateTimeFormat(localeCode(locale), {
     day: "2-digit",
     month: "2-digit",
     year: "numeric",
   }).format(date);
 }
 
-export function DateRangePicker({ value, onChange }: DateRangePickerProps): JSX.Element {
+export function DateRangePicker({ locale, value, onChange }: DateRangePickerProps): JSX.Element {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
@@ -42,13 +47,13 @@ export function DateRangePicker({ value, onChange }: DateRangePickerProps): JSX.
 
   const label = useMemo(() => {
     if (value.from && value.to) {
-      return `${formatDate(value.from)} - ${formatDate(value.to)}`;
+      return `${formatDate(value.from, locale)} - ${formatDate(value.to, locale)}`;
     }
     if (value.from) {
-      return `${formatDate(value.from)} - ...`;
+      return `${formatDate(value.from, locale)} - ...`;
     }
-    return "Select date range";
-  }, [value.from, value.to]);
+    return t(locale, "dateRange.select");
+  }, [locale, value.from, value.to]);
 
   const selected: DateRange | undefined =
     value.from || value.to
@@ -67,6 +72,7 @@ export function DateRangePicker({ value, onChange }: DateRangePickerProps): JSX.
       {open ? (
         <div className="range-picker-popover">
           <DayPicker
+            locale={locale === "ru" ? ru : enUS}
             mode="range"
             selected={selected}
             defaultMonth={value.from ?? new Date()}
@@ -93,7 +99,7 @@ export function DateRangePicker({ value, onChange }: DateRangePickerProps): JSX.
                 onChange({});
               }}
             >
-              Clear
+              {t(locale, "dateRange.clear")}
             </button>
           </div>
         </div>

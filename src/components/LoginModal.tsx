@@ -1,9 +1,11 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
 
-import type { AuthState } from "../types";
+import { t } from "../i18n";
+import type { AuthState, Locale } from "../types";
 
 interface LoginModalProps {
+  locale: Locale;
   open: boolean;
   authState: AuthState;
   qrLink?: string;
@@ -16,6 +18,7 @@ interface LoginModalProps {
 }
 
 export function LoginModal({
+  locale,
   open,
   authState,
   qrLink,
@@ -67,19 +70,19 @@ export function LoginModal({
   const stepLabel = useMemo(() => {
     switch (authState) {
       case "wait_phone_number":
-        return authMethod === "phone" ? "Step 1/3: Enter phone" : "Step 1/3: Generate QR";
+        return authMethod === "phone" ? t(locale, "login.step.phone") : t(locale, "login.step.qrGenerate");
       case "wait_other_device_confirmation":
-        return "Step 1/3: Scan QR in Telegram app";
+        return t(locale, "login.step.qrScan");
       case "wait_code":
-        return "Step 2/3: Enter code";
+        return t(locale, "login.step.code");
       case "wait_password":
-        return "Step 3/3: Enter 2FA password";
+        return t(locale, "login.step.password");
       case "ready":
-        return "Connected";
+        return t(locale, "login.step.connected");
       default:
-        return "Authentication";
+        return t(locale, "login.step.auth");
     }
-  }, [authMethod, authState]);
+  }, [authMethod, authState, locale]);
 
   if (!open) {
     return null;
@@ -108,7 +111,7 @@ export function LoginModal({
   const showSubmitButton =
     !(authMethod === "qr" && (authState === "wait_phone_number" || authState === "wait_other_device_confirmation"));
 
-  const submitLabel = "Continue";
+  const submitLabel = t(locale, "login.continue");
 
   const handleSelectPhone = (): void => {
     setAuthMethod("phone");
@@ -124,7 +127,7 @@ export function LoginModal({
   return (
     <div className="modal-backdrop">
       <div className="modal-card">
-        <h2>Connect Telegram</h2>
+        <h2>{t(locale, "login.title")}</h2>
         <p className="muted">{stepLabel}</p>
 
         {canSwitchMethod ? (
@@ -134,14 +137,14 @@ export function LoginModal({
               className={authMethod === "phone" ? "secondary auth-mode active" : "secondary auth-mode"}
               onClick={handleSelectPhone}
             >
-              By phone
+              {t(locale, "login.byPhone")}
             </button>
             <button
               type="button"
               className={authMethod === "qr" ? "secondary auth-mode active" : "secondary auth-mode"}
               onClick={handleSelectQr}
             >
-              By QR code
+              {t(locale, "login.byQr")}
             </button>
           </div>
         ) : null}
@@ -149,10 +152,10 @@ export function LoginModal({
         <form onSubmit={handleSubmit}>
           {authMethod === "phone" && authState === "wait_phone_number" ? (
             <label>
-              Phone number
+              {t(locale, "login.phone")}
               <input
                 type="tel"
-                placeholder="+1234567890"
+                placeholder={t(locale, "login.phonePlaceholder")}
                 value={phone}
                 onChange={(event) => setPhone(event.target.value)}
                 required
@@ -162,18 +165,18 @@ export function LoginModal({
 
           {authMethod === "qr" && (authState === "wait_phone_number" || authState === "wait_other_device_confirmation") ? (
             <div className="qr-auth-box">
-              <p className="muted">Open Telegram app, then Settings, Devices, Link Desktop Device.</p>
-              {loading ? <p className="muted">Generating QR...</p> : null}
-              {qrDataUrl ? <img src={qrDataUrl} alt="Telegram login QR" className="qr-image" /> : null}
+              <p className="muted">{t(locale, "login.openTelegramInstruction")}</p>
+              {loading ? <p className="muted">{t(locale, "login.generatingQr")}</p> : null}
+              {qrDataUrl ? <img src={qrDataUrl} alt={t(locale, "login.qrAlt")} className="qr-image" /> : null}
             </div>
           ) : null}
 
           {authState === "wait_code" && (
             <label>
-              Code
+              {t(locale, "login.code")}
               <input
                 type="text"
-                placeholder="12345"
+                placeholder={t(locale, "login.codePlaceholder")}
                 value={code}
                 onChange={(event) => setCode(event.target.value)}
                 required
@@ -183,7 +186,7 @@ export function LoginModal({
 
           {authState === "wait_password" && (
             <label>
-              2FA password
+              {t(locale, "login.password")}
               <input
                 type="password"
                 value={password}
@@ -195,7 +198,7 @@ export function LoginModal({
 
           {showSubmitButton ? (
             <button type="submit" disabled={loading || authState === "ready"}>
-              {loading ? "Submitting..." : submitLabel}
+              {loading ? t(locale, "login.submitting") : submitLabel}
             </button>
           ) : null}
         </form>

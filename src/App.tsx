@@ -19,7 +19,16 @@ import { ChatView } from "./components/ChatView";
 import { ConsentModal } from "./components/ConsentModal";
 import { LoginModal } from "./components/LoginModal";
 import { ResultPanel } from "./components/ResultPanel";
-import { useSessionSocket } from "./hooks/useSessionSocket";
+import { useSessionSocket, type SessionSocketErrorCode } from "./hooks/useSessionSocket";
+import {
+  DEFAULT_LOCALE,
+  LOCALE_STORAGE_KEY,
+  behaviorPatternIds,
+  focusIds,
+  helpMeOptionIds,
+  isLocale,
+  t,
+} from "./i18n";
 import type {
   AnalysisConfig,
   AnalysisMode,
@@ -27,15 +36,16 @@ import type {
   AuthState,
   ChatMessage,
   ChatSummary,
+  Locale,
   TdlibEvent,
 } from "./types";
 
 const defaultConfig: AnalysisConfig = {
   theme: "",
-  behaviorPatterns: ["Push-pull dynamic", "Boundary testing"],
-  focus: ["Manipulations", "Aggression", "Abuse", "Ignore"],
+  behaviorPatterns: [behaviorPatternIds[0], behaviorPatternIds[1]],
+  focus: [...focusIds],
   goal: "",
-  helpMeToggles: ["Warn me when I spam"],
+  helpMeToggles: [helpMeOptionIds[0]],
   helpMeText: "",
 };
 
@@ -52,9 +62,16 @@ interface DateRangeValue {
 }
 
 function sortChatsByRecent(chats: ChatSummary[]): ChatSummary[] {
-  return [...chats]
-    .filter((chat) => chat.isPrivate !== false)
-    .sort((a, b) => (b.lastMessageTs ?? 0) - (a.lastMessageTs ?? 0));
+  const sorted = [...chats].sort((a, b) => (b.lastMessageTs ?? 0) - (a.lastMessageTs ?? 0));
+  const privateFirst = sorted.filter((chat) => chat.isPrivate !== false);
+  return privateFirst.length > 0 ? privateFirst : sorted;
+}
+
+function mergeChatSnapshots(current: ChatSummary[], incoming: ChatSummary[]): ChatSummary[] {
+  if (incoming.length === 0 && current.length > 0) {
+    return current;
+  }
+  return incoming;
 }
 
 function toStartOfDayTimestamp(date: Date): number {
@@ -90,6 +107,10 @@ function wait(ms: number): Promise<void> {
 }
 
 export default function App(): JSX.Element {
+  const [locale, setLocale] = useState<Locale>(() => {
+    const stored = localStorage.getItem(LOCALE_STORAGE_KEY);
+    return isLocale(stored) ? stored : DEFAULT_LOCALE;
+  });
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [authState, setAuthState] = useState<AuthState>("wait_phone_number");
   const [qrLink, setQrLink] = useState<string | undefined>(undefined);
@@ -119,6 +140,11 @@ export default function App(): JSX.Element {
   const pendingAnalysisRef = useRef<PendingAnalysis | null>(null);
   const activeChatLoadRef = useRef(0);
 
+  useEffect(() => {
+    localStorage.setItem(LOCALE_STORAGE_KEY, locale);
+    document.title = t(locale, "app.title");
+  }, [locale]);
+
   const selectedChat = useMemo(
     () => chats.find((chat) => chat.id === selectedChatId) ?? null,
     [chats, selectedChatId],
@@ -132,7 +158,7 @@ export default function App(): JSX.Element {
           setAuthState(payload.authState);
           setQrLink(payload.qrLink);
           if (payload.authState === "ready") {
-            setStatusMessage("Telegram connected");
+            setStatusMessage(t(locale, "status.telegramConnected"));
             setQrLink(undefined);
           }
         }
@@ -142,8 +168,11 @@ export default function App(): JSX.Element {
       if (event.type === "chats_updated") {
         const payload = event.payload as { chats?: ChatSummary[] };
         if (payload.chats) {
-          setChats(sortChatsByRecent(payload.chats));
-          setIsChatsLoading(false);
+          const sortedIncoming = sortChatsByRecent(payload.chats);
+          setChats((current) => mergeChatSnapshots(current, sortedIncoming));
+          if (sortedIncoming.length > 0) {
+            setIsChatsLoading(false);
+          }
         }
         return;
       }
@@ -164,15 +193,20 @@ export default function App(): JSX.Element {
 
       if (event.type === "errors") {
         const payload = event.payload as { message?: string };
-        setStatusMessage(payload.message ?? "Telegram error");
+        setStatusMessage(payload.message ?? t(locale, "status.telegramError"));
       }
     },
-    [selectedChatId],
+    [locale, selectedChatId],
   );
 
-  const handleSocketError = useCallback((message: string) => {
-    setStatusMessage(message);
-  }, []);
+  const handleSocketError = useCallback(
+    (code: SessionSocketErrorCode) => {
+      setStatusMessage(
+        code === "parse_error" ? t(locale, "status.realtimeParseError") : t(locale, "status.realtimeConnectionError"),
+      );
+    },
+    [locale],
+  );
 
   useSessionSocket(sessionId, handleTdlibEvent, handleSocketError);
 
@@ -188,7 +222,7 @@ export default function App(): JSX.Element {
         const resumed = await resumeSession(savedSessionId);
         setSessionId(resumed.sessionId);
         setAuthState(resumed.authState);
-        setStatusMessage("Session restored");
+        setStatusMessage(t(locale, "status.sessionRestored"));
         if (resumed.authState === "ready") {
           setIsChatsLoading(true);
         }
@@ -210,21 +244,23 @@ export default function App(): JSX.Element {
     void (async () => {
       try {
         let attempts = 0;
+        const maxAttempts = 12;
         let nextChats: ChatSummary[] = [];
-        while (!cancelled && attempts < 3) {
+        while (!cancelled && attempts < maxAttempts) {
           attempts += 1;
           nextChats = await listChats(sessionId);
-          if (nextChats.length > 0 || attempts >= 3) {
+          if (nextChats.length > 0 || attempts >= maxAttempts) {
             break;
           }
-          await wait(500);
+          await wait(700);
         }
         if (!cancelled) {
-          setChats(sortChatsByRecent(nextChats));
+          const sortedIncoming = sortChatsByRecent(nextChats);
+          setChats((current) => mergeChatSnapshots(current, sortedIncoming));
         }
       } catch (error) {
         if (!cancelled) {
-          setStatusMessage(error instanceof Error ? error.message : "Failed to load chats");
+          setStatusMessage(error instanceof Error ? error.message : t(locale, "status.failedLoadChats"));
         }
       } finally {
         if (!cancelled) {
@@ -257,7 +293,7 @@ export default function App(): JSX.Element {
       setIsChatsLoading(false);
       setIsMessagesLoading(false);
     } catch (error) {
-      setStatusMessage(error instanceof Error ? error.message : "Failed to create session");
+      setStatusMessage(error instanceof Error ? error.message : t(locale, "status.failedCreateSession"));
     } finally {
       setIsBusy(false);
     }
@@ -272,7 +308,7 @@ export default function App(): JSX.Element {
       await disconnectSession(sessionId);
       resetLocalState();
     } catch (error) {
-      setStatusMessage(error instanceof Error ? error.message : "Failed to disconnect");
+      setStatusMessage(error instanceof Error ? error.message : t(locale, "status.failedDisconnect"));
     } finally {
       setIsBusy(false);
     }
@@ -287,7 +323,7 @@ export default function App(): JSX.Element {
       await clearSession(sessionId);
       resetLocalState();
     } catch (error) {
-      setStatusMessage(error instanceof Error ? error.message : "Failed to clear session");
+      setStatusMessage(error instanceof Error ? error.message : t(locale, "status.failedClearSession"));
     } finally {
       setIsBusy(false);
     }
@@ -307,7 +343,7 @@ export default function App(): JSX.Element {
     setSelectedMessageIds(new Set());
     setRange({});
     setAnalysisResult(null);
-    setStatusMessage("Session closed");
+    setStatusMessage(t(locale, "status.sessionClosed"));
     setHasConsent(false);
     setAllowStorageOption(false);
     setIsChatsLoading(false);
@@ -323,9 +359,9 @@ export default function App(): JSX.Element {
       const result = await submitPhoneNumber(sessionId, phone);
       setAuthState(result.authState);
       setQrLink(undefined);
-      setStatusMessage("Code sent. Check Telegram/SMS.");
+      setStatusMessage(t(locale, "status.codeSent"));
     } catch (error) {
-      setStatusMessage(error instanceof Error ? error.message : "Phone submission failed");
+      setStatusMessage(error instanceof Error ? error.message : t(locale, "status.phoneSubmitFailed"));
     } finally {
       setIsBusy(false);
     }
@@ -340,9 +376,9 @@ export default function App(): JSX.Element {
       const result = await submitCode(sessionId, code);
       setAuthState(result.authState);
       setQrLink(undefined);
-      setStatusMessage("Code submitted.");
+      setStatusMessage(t(locale, "status.codeSubmitted"));
     } catch (error) {
-      setStatusMessage(error instanceof Error ? error.message : "Code submission failed");
+      setStatusMessage(error instanceof Error ? error.message : t(locale, "status.codeSubmitFailed"));
     } finally {
       setIsBusy(false);
     }
@@ -357,9 +393,9 @@ export default function App(): JSX.Element {
       const result = await submitPassword(sessionId, password);
       setAuthState(result.authState);
       setQrLink(undefined);
-      setStatusMessage("Password submitted.");
+      setStatusMessage(t(locale, "status.passwordSubmitted"));
     } catch (error) {
-      setStatusMessage(error instanceof Error ? error.message : "Password submission failed");
+      setStatusMessage(error instanceof Error ? error.message : t(locale, "status.passwordSubmitFailed"));
     } finally {
       setIsBusy(false);
     }
@@ -374,9 +410,9 @@ export default function App(): JSX.Element {
       const result = await startQrAuthentication(sessionId);
       setAuthState(result.authState);
       setQrLink(result.qrLink);
-      setStatusMessage("Scan QR in Telegram app.");
+      setStatusMessage(t(locale, "status.scanQr"));
     } catch (error) {
-      setStatusMessage(error instanceof Error ? error.message : "QR auth start failed");
+      setStatusMessage(error instanceof Error ? error.message : t(locale, "status.qrStartFailed"));
     } finally {
       setIsBusy(false);
     }
@@ -443,7 +479,7 @@ export default function App(): JSX.Element {
       const likelyExhausted = !oldestId || noProgressAttempts >= maxNoProgressAttempts;
       setHasMoreMessages(Boolean(oldestId) && !likelyExhausted);
     } catch (error) {
-      setStatusMessage(error instanceof Error ? error.message : "Failed to load messages");
+      setStatusMessage(error instanceof Error ? error.message : t(locale, "status.failedLoadMessages"));
     } finally {
       if (activeChatLoadRef.current === loadToken) {
         setIsMessagesLoading(false);
@@ -497,7 +533,7 @@ export default function App(): JSX.Element {
         setHasMoreMessages(true);
       }
     } catch (error) {
-      setStatusMessage(error instanceof Error ? error.message : "Failed to load older messages");
+      setStatusMessage(error instanceof Error ? error.message : t(locale, "status.failedLoadOlderMessages"));
     } finally {
       setIsMessagesLoading(false);
     }
@@ -536,34 +572,35 @@ export default function App(): JSX.Element {
           : undefined;
 
     if (mode === "selected" && selectedMessageIds.size === 0) {
-      setStatusMessage("Select at least one message.");
+      setStatusMessage(t(locale, "status.selectMessage"));
       return;
     }
 
     if (!rangeSelection && mode === "range") {
-      setStatusMessage("Set valid date range for range mode.");
+      setStatusMessage(t(locale, "status.invalidRange"));
       return;
     }
 
     setIsBusy(true);
-    setStatusMessage("Analyzing selected messages...");
+    setStatusMessage(t(locale, "status.analyzing"));
 
     try {
       const result = await analyzeMessages({
         sessionId,
         chatId,
         mode,
+        locale,
         config: analysisConfig,
         selection,
       });
       setAnalysisResult(result);
       setStatusMessage(
         allowStorageOption
-          ? "Analysis complete. Optional storage preference is captured but message storage remains disabled in MVP."
-          : "Analysis complete.",
+          ? t(locale, "status.analysisCompleteWithPref")
+          : t(locale, "status.analysisComplete"),
       );
     } catch (error) {
-      setStatusMessage(error instanceof Error ? error.message : "Analysis failed");
+      setStatusMessage(error instanceof Error ? error.message : t(locale, "status.analysisFailed"));
     } finally {
       setIsBusy(false);
     }
@@ -582,7 +619,7 @@ export default function App(): JSX.Element {
 
   const handleSheetSend = (): void => {
     if (!selectedChatId) {
-      setStatusMessage("Select a chat first.");
+      setStatusMessage(t(locale, "status.selectChatFirst"));
       return;
     }
     attemptAnalysis(analysisMode, selectedChatId);
@@ -603,36 +640,50 @@ export default function App(): JSX.Element {
   const handleConsentCancel = (): void => {
     pendingAnalysisRef.current = null;
     setConsentOpen(false);
-    setStatusMessage("Consent is required before analysis.");
+    setStatusMessage(t(locale, "status.consentRequired"));
   };
 
   return (
     <div className="app-shell">
       <header className="top-bar">
-        <h1>Telegram Chat Analyzer</h1>
-        {sessionId ? (
-          <div className="top-actions">
+        <h1>{t(locale, "app.title")}</h1>
+        <div className="top-actions">
+          <label className="locale-switch-label">
+            {t(locale, "app.language")}
+            <select value={locale} onChange={(event) => setLocale(event.target.value as Locale)}>
+              <option value="ru">{t(locale, "app.locale.ru")}</option>
+              <option value="en">{t(locale, "app.locale.en")}</option>
+            </select>
+          </label>
+          {sessionId ? (
             <button type="button" className="secondary" onClick={disconnectTelegram} disabled={isBusy}>
-              Disconnect Telegram
+              {t(locale, "app.disconnect")}
             </button>
+          ) : null}
+          {sessionId ? (
             <button type="button" className="secondary" onClick={clearSessionData} disabled={isBusy}>
-              Clear session data
+              {t(locale, "app.clearSession")}
             </button>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
       </header>
 
       {!sessionId ? (
         <main className="home-panel panel">
-          <h2>Analyze Telegram dialogs safely</h2>
-          <p className="muted">We send only messages you select for analysis.</p>
+          <h2>{t(locale, "home.title")}</h2>
+          <p className="muted">{t(locale, "home.privacy")}</p>
           <button type="button" onClick={connectTelegram} disabled={isBusy || isRestoringSession}>
-            {isRestoringSession ? "Restoring session..." : isBusy ? "Connecting..." : "Connect Telegram"}
+            {isRestoringSession
+              ? t(locale, "home.restoring")
+              : isBusy
+                ? t(locale, "home.connecting")
+                : t(locale, "home.connect")}
           </button>
         </main>
       ) : (
         <main className="workspace-grid">
           <ChatList
+            locale={locale}
             chats={chats}
             selectedChatId={selectedChatId}
             onSelectChat={(chatId) => {
@@ -644,6 +695,7 @@ export default function App(): JSX.Element {
           />
 
           <ChatView
+            locale={locale}
             chat={selectedChat}
             messages={messages}
             selectedMessageIds={selectedMessageIds}
@@ -673,9 +725,10 @@ export default function App(): JSX.Element {
             }}
           />
 
-          <ResultPanel result={analysisResult} />
+          <ResultPanel locale={locale} result={analysisResult} />
 
           <BottomSheet
+            locale={locale}
             config={analysisConfig}
             mode={analysisMode}
             loading={isBusy}
@@ -689,6 +742,7 @@ export default function App(): JSX.Element {
       {statusMessage ? <p className="status-banner">{statusMessage}</p> : null}
 
       <LoginModal
+        locale={locale}
         open={Boolean(sessionId) && authState !== "ready"}
         authState={authState}
         qrLink={qrLink}
@@ -700,7 +754,7 @@ export default function App(): JSX.Element {
         onSubmitPassword={handleSubmitPassword}
       />
 
-      <ConsentModal open={consentOpen} onAccept={handleConsentAccept} onCancel={handleConsentCancel} />
+      <ConsentModal locale={locale} open={consentOpen} onAccept={handleConsentAccept} onCancel={handleConsentCancel} />
     </div>
   );
 }

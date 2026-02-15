@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react";
 
+import { localeCode, t } from "../i18n";
 import { DateRangePicker } from "./DateRangePicker";
-import type { ChatMessage, ChatSummary } from "../types";
+import type { ChatMessage, ChatSummary, Locale } from "../types";
 
 interface DateRangeValue {
   from?: Date;
@@ -9,6 +10,7 @@ interface DateRangeValue {
 }
 
 interface ChatViewProps {
+  locale: Locale;
   chat: ChatSummary | null;
   messages: ChatMessage[];
   selectedMessageIds: Set<number>;
@@ -25,6 +27,7 @@ interface ChatViewProps {
 }
 
 export function ChatView({
+  locale,
   chat,
   messages,
   selectedMessageIds,
@@ -95,7 +98,7 @@ export function ChatView({
   if (!chat) {
     return (
       <section className="panel chat-view-panel empty">
-        <p>Select a chat to browse messages.</p>
+        <p>{t(locale, "chatView.empty")}</p>
       </section>
     );
   }
@@ -110,30 +113,30 @@ export function ChatView({
 
       <div className="range-controls">
         <label>
-          Date range
-          <DateRangePicker value={range} onChange={onRangeChange} />
+          {t(locale, "chatView.dateRange")}
+          <DateRangePicker locale={locale} value={range} onChange={onRangeChange} />
         </label>
       </div>
 
       <div className="analysis-actions">
         <button type="button" onClick={onAnalyzeLast300} disabled={actionBusy || loadingMessages}>
-          Analyze last 300
+          {t(locale, "chatView.analyzeLast300")}
         </button>
         <button type="button" onClick={onAnalyzeRange} disabled={actionBusy || loadingMessages || !hasRange}>
-          Analyze range
+          {t(locale, "chatView.analyzeRange")}
         </button>
         <button
           type="button"
           onClick={onAnalyzeSelected}
           disabled={actionBusy || loadingMessages || selectedMessageIds.size === 0}
         >
-          Analyze selected ({selectedMessageIds.size})
+          {t(locale, "chatView.analyzeSelected", { count: selectedMessageIds.size })}
         </button>
       </div>
 
       <div className="messages-scroll" ref={scrollRef} onScroll={handleMessagesScroll}>
-        {hasMore ? <p className="muted">Scroll up to load older messages.</p> : null}
-        {loadingMessages ? <p className="muted">Loading messages...</p> : null}
+        {hasMore ? <p className="muted">{t(locale, "chatView.scrollLoadOlder")}</p> : null}
+        {loadingMessages ? <p className="muted">{t(locale, "chatView.loadingMessages")}</p> : null}
         <ul className="messages-list">
           {messages.map((message, index) => (
             <li
@@ -148,8 +151,10 @@ export function ChatView({
                 />
                 <div className="message-content">
                   <div className="message-meta">
-                    <strong>{message.senderLabel}</strong>
-                    <span>{new Date(message.timestamp).toLocaleString()}</span>
+                    <strong>
+                      {message.senderLabel === "Me" ? t(locale, "chatView.sender.me") : t(locale, "chatView.sender.other")}
+                    </strong>
+                    <span>{new Date(message.timestamp).toLocaleString(localeCode(locale))}</span>
                   </div>
                   <p>{message.text}</p>
                 </div>
@@ -158,7 +163,7 @@ export function ChatView({
           ))}
         </ul>
 
-        {!loadingMessages && messages.length === 0 ? <p className="muted">No messages found for this chat.</p> : null}
+        {!loadingMessages && messages.length === 0 ? <p className="muted">{t(locale, "chatView.noMessages")}</p> : null}
       </div>
     </section>
   );

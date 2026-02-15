@@ -79,6 +79,20 @@ ol {
 .top-actions {
   display: flex;
   gap: 0.6rem;
+  align-items: center;
+}
+
+.locale-switch-label {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+
+.locale-switch-label select {
+  min-width: 112px;
+  padding: 0.38rem 0.5rem;
 }
 
 button {
@@ -397,12 +411,33 @@ textarea {
 }
 
 .sheet-toggle {
-  width: 100%;
+  width: calc(100% - 84px);
   border-radius: 0;
   text-align: left;
   background: #12324a;
   font-size: 0.92rem;
   padding: 0.65rem 0.85rem;
+}
+
+.sheet-header {
+  display: flex;
+}
+
+.sheet-close-button {
+  width: 84px;
+  border-radius: 0;
+  background: #1f2937;
+}
+
+.sheet-close-button:hover {
+  background: #111827;
+}
+
+.sheet-reopen-button {
+  position: fixed;
+  right: 0.7rem;
+  bottom: 0.7rem;
+  z-index: 35;
 }
 
 .sheet-content {
@@ -564,7 +599,11 @@ textarea {
   .top-actions {
     width: 100%;
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: 1fr;
+  }
+
+  .locale-switch-label {
+    justify-content: space-between;
   }
 
   .bottom-sheet {

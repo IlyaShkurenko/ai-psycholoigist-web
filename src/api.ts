@@ -5,10 +5,11 @@ import type {
   AuthState,
   ChatMessage,
   ChatSummary,
+  Locale,
 } from "./types";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:4001";
-const REQUEST_TIMEOUT_MS = Number(import.meta.env.VITE_REQUEST_TIMEOUT_MS ?? 15000);
+const REQUEST_TIMEOUT_MS = Number(import.meta.env.VITE_REQUEST_TIMEOUT_MS ?? 60000);
 
 export async function createSession(): Promise<{ sessionId: string; authState: AuthState }> {
   return request("/api/sessions", { method: "POST" });
@@ -97,6 +98,7 @@ export async function analyzeMessages(args: {
   sessionId: string;
   chatId: number;
   mode: AnalysisMode;
+  locale: Locale;
   config: AnalysisConfig;
   selection?: {
     startTs?: number;
@@ -104,15 +106,20 @@ export async function analyzeMessages(args: {
     messageIds?: number[];
   };
 }): Promise<AnalysisResult> {
-  const response = await request<{ analysis: AnalysisResult }>(`/api/sessions/${args.sessionId}/analysis`, {
-    method: "POST",
-    body: JSON.stringify({
-      chatId: args.chatId,
-      mode: args.mode,
-      config: args.config,
-      selection: args.selection,
-    }),
-  });
+  const response = await request<{ analysis: AnalysisResult }>(
+    `/api/sessions/${args.sessionId}/analysis`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        chatId: args.chatId,
+        mode: args.mode,
+        locale: args.locale,
+        config: args.config,
+        selection: args.selection,
+      }),
+    },
+    120_000,
+  );
 
   return response.analysis;
 }
@@ -129,9 +136,9 @@ export function openSessionSocket(sessionId: string): WebSocket {
   return new WebSocket(buildWsUrl(sessionId));
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
   const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
 
   let response: Response;
   try {
@@ -145,7 +152,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     });
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
-      throw new Error(`Request timed out after ${REQUEST_TIMEOUT_MS}ms`);
+      throw new Error(`Request timed out after ${timeoutMs}ms`);
     }
     throw error;
   } finally {
